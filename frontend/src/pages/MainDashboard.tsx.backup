@@ -1,0 +1,1447 @@
+import React, { useState, useEffect } from 'react';
+import {
+  Box,
+  Container,
+  Grid,
+  Card,
+  CardContent,
+  Typography,
+  Button,
+  Chip,
+  Paper,
+  Stack,
+  CircularProgress,
+  Alert,
+  Tooltip,
+  Zoom,
+  TextField,
+  InputAdornment,
+  LinearProgress,
+  Fab,
+  IconButton,
+} from '@mui/material';
+import {
+  Add,
+  Edit,
+  Delete,
+  Search,
+  Refresh,
+  TrendingUp,
+  Opacity,
+  Assessment,
+  Warning,
+  CheckCircle,
+  WaterDropOutlined,
+  ShowChart,
+} from '@mui/icons-material';
+import { useNavigate } from 'react-router-dom';
+import { reservoirApi } from '../services/api';
+import type { Reservoir } from '../types';
+import { FormDialog, type FormField } from '../components/shared/FormDialog';
+import { ConfirmDialog } from '../components/shared/ConfirmDialog';
+import { StatCard } from '../components/shared/StatCard';
+import { GRADIENTS, STATUS_COLORS } from '../constants/colors';
+import { formatVolume, formatPercentage, getStatusColor, getStatusLabel } from '../utils/formatters';
+import { DashboardLayout } from '../components/layout/DashboardLayout';
+
+export const MainDashboard: React.FC = () => {
+  const navigate = useNavigate();
+  const [reservoirs, setReservoirs] = useState<Reservoir[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const [editDialogOpen, setEditDialogOpen] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [selectedReservoir, setSelectedReservoir] = useState<Reservoir | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filterStatus, setFilterStatus] = useState<'all' | 'normal' | 'warning' | 'critical'>('all');
+  const [formData, setFormData] = useState({
+    nom: '',
+    capacite_max: 10000,
+    niveau_actuel: 5000,
+    seuil_min: 1000,
+    seuil_max: 9000,
+  });
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    loadReservoirs();
+  }, []);
+
+  const loadReservoirs = async () => {
+    try {
+      setLoading(true);
+      const data = await reservoirApi.getAll();
+      setReservoirs(data);
+    } catch (error: any) {
+      console.error('Erreur lors du chargement des réservoirs:', error);
+      setError('Erreur lors du chargement des réservoirs');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCreateReservoir = async () => {
+    try {
+      setError(null);
+      setIsSubmitting(true);
+      if (!formData.nom || formData.nom.trim() === '') {
+        setError('Le nom du réservoir est requis');
+        return;
+      }
+      if (formData.capacite_max <= 0) {
+        setError('La capacité maximale doit être supérieure à 0');
+        return;
+      }
+      if (formData.niveau_actuel < 0 || formData.niveau_actuel > formData.capacite_max) {
+        setError('Le niveau actuel doit être entre 0 et la capacité maximale');
+        return;
+      }
+      if (formData.seuil_min >= formData.seuil_max) {
+        setError('Le seuil minimum doit être inférieur au seuil maximum');
+        return;
+      }
+      const reservoir = await reservoirApi.create(formData);
+      setReservoirs([...reservoirs, reservoir]);
+      setCreateDialogOpen(false);
+      resetForm();
+      setError(null);
+    } catch (error: any) {
+      console.error('Erreur création réservoir:', error);
+      const errorMessage = error.response?.data?.detail || error.message || 'Erreur lors de la création du réservoir';
+      setError(errorMessage);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleEditReservoir = async () => {
+    if (!selectedReservoir?.id) return;
+    try {
+      setError(null);
+      setIsSubmitting(true);
+      const updated = await reservoirApi.update(selectedReservoir.id, {
+        ...selectedReservoir,
+        ...formData,
+      });
+      setReservoirs(reservoirs.map(r => r.id === updated.id ? updated : r));
+      setEditDialogOpen(false);
+      setSelectedReservoir(null);
+      resetForm();
+    } catch (error: any) {
+      setError(error.response?.data?.detail || 'Erreur lors de la mise à jour');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDeleteReservoir = async () => {
+    if (!selectedReservoir?.id) return;
+    try {
+      setError(null);
+      setIsSubmitting(true);
+      await reservoirApi.delete(selectedReservoir.id);
+      setReservoirs(reservoirs.filter(r => r.id !== selectedReservoir.id));
+      setDeleteDialogOpen(false);
+      setSelectedReservoir(null);
+    } catch (error: any) {
+      console.error('Erreur suppression réservoir:', error);
+      const errorMessage = error.response?.data?.detail || error.message || 'Erreur lors de la suppression du réservoir';
+      setError(errorMessage);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const resetForm = () => {
+    setFormData({
+      nom: '',
+      capacite_max: 10000,
+      niveau_actuel: 5000,
+      seuil_min: 1000,
+      seuil_max: 9000,
+    });
+  };
+
+  const openEditDialog = (reservoir: Reservoir) => {
+    setSelectedReservoir(reservoir);
+    setFormData({
+      nom: reservoir.nom || '',
+      capacite_max: reservoir.capacite_max,
+      niveau_actuel: reservoir.niveau_actuel,
+      seuil_min: reservoir.seuil_min,
+      seuil_max: reservoir.seuil_max,
+    });
+    setEditDialogOpen(true);
+  };
+
+  const getReservoirStatus = (reservoir: Reservoir) => {
+    const pourcentage = (reservoir.niveau_actuel / reservoir.capacite_max) * 100;
+    const seuilMinPct = (reservoir.seuil_min / reservoir.capacite_max) * 100;
+    const seuilMaxPct = (reservoir.seuil_max / reservoir.capacite_max) * 100;
+    return {
+      color: getStatusColor(pourcentage, seuilMinPct, seuilMaxPct),
+      label: getStatusLabel(pourcentage, seuilMinPct, seuilMaxPct),
+      percentage: pourcentage,
+    };
+  };
+
+  const filteredReservoirs = reservoirs.filter(r => {
+    const matchesSearch = r.nom?.toLowerCase().includes(searchTerm.toLowerCase());
+    if (filterStatus === 'all') return matchesSearch;
+    const status = getReservoirStatus(r);
+    if (filterStatus === 'critical') return matchesSearch && status.color === 'error';
+    if (filterStatus === 'warning') return matchesSearch && status.color === 'warning';
+    if (filterStatus === 'normal') return matchesSearch && status.color === 'success';
+    return matchesSearch;
+  });
+
+  const getFormFields = (): FormField[] => [
+    { name: 'nom', label: 'Nom du réservoir', type: 'text', value: formData.nom, required: true },
+    { name: 'capacite_max', label: 'Capacité maximale (L)', type: 'number', value: formData.capacite_max, required: true },
+    { name: 'niveau_actuel', label: 'Niveau actuel (L)', type: 'number', value: formData.niveau_actuel, required: true },
+    { name: 'seuil_min', label: 'Seuil minimum (L)', type: 'number', value: formData.seuil_min, required: true },
+    { name: 'seuil_max', label: 'Seuil maximum (L)', type: 'number', value: formData.seuil_max, required: true },
+  ];
+
+  const handleFormChange = (name: string, value: string | number) => {
+    setFormData(prev => ({ ...prev, [name]: value }));
+  };
+
+  const totalCapacity = reservoirs.reduce((sum, r) => sum + r.capacite_max, 0);
+  const totalCurrent = reservoirs.reduce((sum, r) => sum + r.niveau_actuel, 0);
+  const avgUtilization = totalCapacity > 0 ? (totalCurrent / totalCapacity) * 100 : 0;
+  const criticalCount = reservoirs.filter(r => getReservoirStatus(r).color === 'error').length;
+  const warningCount = reservoirs.filter(r => getReservoirStatus(r).color === 'warning').length;
+
+  if (loading && reservoirs.length === 0) {
+    return (
+      <DashboardLayout>
+        <Box
+          sx={{
+            minHeight: '100vh',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Box sx={{ textAlign: 'center' }}>
+            <CircularProgress size={60} sx={{ mb: 2 }} />
+            <Typography variant="h6">
+              Chargement du tableau de bord...
+            </Typography>
+          </Box>
+        </Box>
+      </DashboardLayout>
+    );
+  }
+
+  return (
+    <DashboardLayout>
+      <Container maxWidth="xl" sx={{ py: 4 }}>
+        {/* Page Header */}
+        <Box sx={{ mb: 4 }}>
+          <Typography variant="h4" fontWeight={800} gutterBottom>
+            Tableau de Bord
+          </Typography>
+          <Typography variant="body1" color="text.secondary">
+            Gérez vos réservoirs et surveillez leur état en temps réel
+          </Typography>
+        </Box>
+
+        {/* Premium Stats Overview */}
+        <Grid container spacing={3} sx={{ mb: 4 }}>
+          <Grid item xs={12} sm={6} lg={3}>
+            <StatCard
+              icon={<WaterDropOutlined sx={{ fontSize: 36 }} />}
+              title="Réservoirs"
+              value={reservoirs.length}
+              gradient={GRADIENTS.primary}
+              subtitle={`${criticalCount} critiques, ${warningCount} alertes`}
+            />
+          </Grid>
+          <Grid item xs={12} sm={6} lg={3}>
+            <StatCard
+              icon={<Opacity sx={{ fontSize: 36 }} />}
+              title="Capacité totale"
+              value={formatVolume(totalCapacity)}
+              gradient={GRADIENTS.success}
+              subtitle="Volume maximum disponible"
+            />
+          </Grid>
+          <Grid item xs={12} sm={6} lg={3}>
+            <StatCard
+              icon={<TrendingUp sx={{ fontSize: 36 }} />}
+              title="Volume actuel"
+              value={formatVolume(totalCurrent)}
+              gradient={GRADIENTS.info}
+              subtitle={`${formatPercentage(avgUtilization)} de la capacité`}
+            />
+          </Grid>
+          <Grid item xs={12} sm={6} lg={3}>
+            <StatCard
+              icon={<ShowChart sx={{ fontSize: 36 }} />}
+              title="Utilisation moyenne"
+              value={formatPercentage(avgUtilization)}
+              gradient={avgUtilization > 80 ? GRADIENTS.warning : GRADIENTS.ocean}
+              subtitle="Taux d'occupation global"
+            />
+          </Grid>
+        </Grid>
+
+        {/* Advanced Filters & Actions */}
+        <Paper
+          elevation={0}
+          sx={{
+            p: 3,
+            mb: 3,
+            borderRadius: 3,
+            background: 'white',
+            border: '1px solid rgba(0,0,0,0.05)',
+          }}
+        >
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flex: 1 }}>
+              <TextField
+                size="small"
+                placeholder="Rechercher un réservoir..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                InputProps={{
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <Search sx={{ color: 'text.secondary' }} />
+                    </InputAdornment>
+                  ),
+                }}
+                sx={{
+                  minWidth: 300,
+                  '& .MuiOutlinedInput-root': {
+                    borderRadius: 2,
+                  },
+                }}
+              />
+              <Stack direction="row" spacing={1}>
+                <Chip
+                  label="Tous"
+                  onClick={() => setFilterStatus('all')}
+                  color={filterStatus === 'all' ? 'primary' : 'default'}
+                  variant={filterStatus === 'all' ? 'filled' : 'outlined'}
+                />
+                <Chip
+                  label="Normal"
+                  icon={<CheckCircle />}
+                  onClick={() => setFilterStatus('normal')}
+                  color={filterStatus === 'normal' ? 'success' : 'default'}
+                  variant={filterStatus === 'normal' ? 'filled' : 'outlined'}
+                />
+                <Chip
+                  label="Alertes"
+                  icon={<Warning />}
+                  onClick={() => setFilterStatus('warning')}
+                  color={filterStatus === 'warning' ? 'warning' : 'default'}
+                  variant={filterStatus === 'warning' ? 'filled' : 'outlined'}
+                />
+                <Chip
+                  label="Critiques"
+                  icon={<Warning />}
+                  onClick={() => setFilterStatus('critical')}
+                  color={filterStatus === 'critical' ? 'error' : 'default'}
+                  variant={filterStatus === 'critical' ? 'filled' : 'outlined'}
+                />
+              </Stack>
+            </Box>
+            <Stack direction="row" spacing={1}>
+              <Tooltip title="Actualiser">
+                <IconButton onClick={loadReservoirs}>
+                  <Refresh />
+                </IconButton>
+              </Tooltip>
+              <Button
+                variant="contained"
+                startIcon={<Add />}
+                onClick={() => setCreateDialogOpen(true)}
+                sx={{
+                  px: 3,
+                  borderRadius: 2,
+                  background: GRADIENTS.primary,
+                  boxShadow: '0 4px 12px rgba(102, 126, 234, 0.3)',
+                  '&:hover': {
+                    boxShadow: '0 6px 16px rgba(102, 126, 234, 0.4)',
+                  },
+                }}
+              >
+                Nouveau Réservoir
+              </Button>
+            </Stack>
+          </Box>
+        </Paper>
+
+        {error && (
+          <Alert severity="error" sx={{ mb: 3, borderRadius: 2 }} onClose={() => setError(null)}>
+            {error}
+          </Alert>
+        )}
+
+        {/* Premium Reservoir Grid */}
+        {filteredReservoirs.length === 0 ? (
+          <Card
+            elevation={0}
+            sx={{
+              textAlign: 'center',
+              p: 8,
+              borderRadius: 4,
+              background: 'white',
+              border: '2px dashed rgba(0,0,0,0.1)',
+            }}
+          >
+            <WaterDropOutlined sx={{ fontSize: 100, color: 'text.secondary', mb: 3, opacity: 0.3 }} />
+            <Typography variant="h4" fontWeight={700} gutterBottom>
+              {searchTerm || filterStatus !== 'all' ? 'Aucun résultat' : 'Aucun réservoir'}
+            </Typography>
+            <Typography variant="body1" color="text.secondary" sx={{ mb: 4 }}>
+              {searchTerm || filterStatus !== 'all'
+                ? 'Essayez de modifier vos filtres de recherche'
+                : 'Créez votre premier réservoir pour commencer'}
+            </Typography>
+            {!searchTerm && filterStatus === 'all' && (
+              <Button
+                variant="contained"
+                size="large"
+                startIcon={<Add />}
+                onClick={() => setCreateDialogOpen(true)}
+                sx={{
+                  px: 4,
+                  py: 1.5,
+                  borderRadius: 2,
+                  background: GRADIENTS.primary,
+                }}
+              >
+                Créer un réservoir
+              </Button>
+            )}
+          </Card>
+        ) : (
+          <Grid container spacing={3}>
+            {filteredReservoirs.map((reservoir, index) => {
+              const status = getReservoirStatus(reservoir);
+              return (
+                <Grid item xs={12} sm={6} lg={4} key={reservoir.id}>
+                  <Zoom in timeout={300 + index * 100}>
+                    <Card
+                      elevation={0}
+                      sx={{
+                        height: '100%',
+                        borderRadius: 4,
+                        border: '2px solid',
+                        borderColor: status.color === 'error' ? STATUS_COLORS.error.main + '40' :
+                          status.color === 'warning' ? STATUS_COLORS.warning.main + '40' :
+                            'rgba(0,0,0,0.05)',
+                        transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+                        cursor: 'pointer',
+                        position: 'relative',
+                        overflow: 'visible',
+                        '&:hover': {
+                          transform: 'translateY(-8px) scale(1.02)',
+                          boxShadow: '0 20px 40px rgba(0,0,0,0.15)',
+                          borderColor: 'primary.main',
+                        },
+                      }}
+                      onClick={() => navigate(`/dashboard/reservoir/${reservoir.id}`)}
+                    >
+                      {/* Status Badge */}
+                      {status.color !== 'success' && (
+                        <Chip
+                          label={status.label}
+                          color={status.color}
+                          size="small"
+                          sx={{
+                            position: 'absolute',
+                            top: 16,
+                            right: 16,
+                            fontWeight: 700,
+                            zIndex: 1,
+                          }}
+                        />
+                      )}
+
+                      <CardContent sx={{ p: 3 }}>
+                        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', mb: 3 }}>
+                          <Box sx={{ flex: 1 }}>
+                            <Typography variant="h5" fontWeight={800} gutterBottom>
+                              {reservoir.nom || 'Réservoir'}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary">
+                              ID: {reservoir.id?.substring(0, 8)}
+                            </Typography>
+                          </Box>
+                          <Stack direction="row" spacing={0.5}>
+                            <IconButton
+                              size="small"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openEditDialog(reservoir);
+                              }}
+                              sx={{
+                                bgcolor: 'rgba(0,0,0,0.04)',
+                                '&:hover': { bgcolor: 'primary.main', color: 'white' },
+                              }}
+                            >
+                              <Edit fontSize="small" />
+                            </IconButton>
+                            <IconButton
+                              size="small"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedReservoir(reservoir);
+                                setDeleteDialogOpen(true);
+                              }}
+                              sx={{
+                                bgcolor: 'rgba(0,0,0,0.04)',
+                                '&:hover': { bgcolor: 'error.main', color: 'white' },
+                              }}
+                            >
+                              <Delete fontSize="small" />
+                            </IconButton>
+                          </Stack>
+                        </Box>
+
+                        <Grid container spacing={2} sx={{ mb: 3 }}>
+                          <Grid item xs={6}>
+                            <Typography variant="caption" color="text.secondary" display="block">
+                              Capacité
+                            </Typography>
+                            <Typography variant="h6" fontWeight={700}>
+                              {formatVolume(reservoir.capacite_max, 0)}
+                            </Typography>
+                          </Grid>
+                          <Grid item xs={6}>
+                            <Typography variant="caption" color="text.secondary" display="block">
+                              Niveau actuel
+                            </Typography>
+                            <Typography variant="h6" fontWeight={700}>
+                              {formatVolume(reservoir.niveau_actuel, 0)}
+                            </Typography>
+                          </Grid>
+                        </Grid>
+
+                        {/* Premium Progress Bar */}
+                        <Box sx={{ mb: 2 }}>
+                          <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
+                            <Typography variant="caption" fontWeight={600} color="text.secondary">
+                              Remplissage
+                            </Typography>
+                            <Typography variant="caption" fontWeight={700} color={`${status.color}.main`}>
+                              {formatPercentage(status.percentage)}
+                            </Typography>
+                          </Box>
+                          <LinearProgress
+                            variant="determinate"
+                            value={status.percentage}
+                            sx={{
+                              height: 10,
+                              borderRadius: 5,
+                              bgcolor: 'rgba(0,0,0,0.05)',
+                              '& .MuiLinearProgress-bar': {
+                                borderRadius: 5,
+                                background: status.color === 'error' ? GRADIENTS.error :
+                                  status.color === 'warning' ? GRADIENTS.warning :
+                                    GRADIENTS.success,
+                              },
+                            }}
+                          />
+                        </Box>
+
+                        <Button
+                          fullWidth
+                          variant="outlined"
+                          endIcon={<Assessment />}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            navigate(`/dashboard/reservoir/${reservoir.id}`);
+                          }}
+                          sx={{
+                            borderRadius: 2,
+                            borderWidth: 2,
+                            fontWeight: 600,
+                            '&:hover': {
+                              borderWidth: 2,
+                              background: 'rgba(102, 126, 234, 0.05)',
+                            },
+                          }}
+                        >
+                          Ouvrir le dashboard
+                        </Button>
+                      </CardContent>
+                    </Card>
+                  </Zoom>
+                </Grid>
+              );
+            })}
+          </Grid>
+        )}
+      </Container>
+
+      {/* Floating Action Button */}
+      <Fab
+        color="primary"
+        sx={{
+          position: 'fixed',
+          bottom: 32,
+          right: 32,
+          background: GRADIENTS.primary,
+          width: 64,
+          height: 64,
+          boxShadow: '0 8px 24px rgba(102, 126, 234, 0.4)',
+          '&:hover': {
+            background: GRADIENTS.primary,
+            transform: 'scale(1.1)',
+            boxShadow: '0 12px 32px rgba(102, 126, 234, 0.5)',
+          },
+        }}
+        onClick={() => setCreateDialogOpen(true)}
+      >
+        <Add sx={{ fontSize: 32 }} />
+      </Fab>
+
+      {/* Dialogs */}
+      <FormDialog
+        open={createDialogOpen}
+        onClose={() => {
+          setCreateDialogOpen(false);
+          resetForm();
+          setError(null);
+        }}
+        onSubmit={handleCreateReservoir}
+        title="Créer un nouveau réservoir"
+        fields={getFormFields()}
+        onChange={handleFormChange}
+        submitLabel="Créer"
+        loading={isSubmitting}
+        error={error}
+      />
+
+      <FormDialog
+        open={editDialogOpen}
+        onClose={() => {
+          setEditDialogOpen(false);
+          setSelectedReservoir(null);
+          resetForm();
+          setError(null);
+        }}
+        onSubmit={handleEditReservoir}
+        title="Modifier le réservoir"
+        fields={getFormFields()}
+        onChange={handleFormChange}
+        submitLabel="Enregistrer"
+        loading={isSubmitting}
+        error={error}
+      />
+
+      <ConfirmDialog
+        open={deleteDialogOpen}
+        onClose={() => {
+          setDeleteDialogOpen(false);
+          setSelectedReservoir(null);
+        }}
+        onConfirm={handleDeleteReservoir}
+        title="Supprimer le réservoir ?"
+        message={`Êtes-vous sûr de vouloir supprimer "${selectedReservoir?.nom}" ? Cette action est irréversible.`}
+        confirmLabel="Supprimer"
+        confirmColor="error"
+        loading={isSubmitting}
+      />
+    </DashboardLayout>
+  );
+};
+import {
+  Box,
+  Container,
+  Grid,
+  Card,
+  CardContent,
+  Typography,
+  Button,
+  Avatar,
+  IconButton,
+  Menu,
+  MenuItem,
+  Chip,
+  Paper,
+  Stack,
+  Divider,
+  CircularProgress,
+  Alert,
+  Tooltip,
+  Zoom,
+  TextField,
+  InputAdornment,
+  Badge,
+  LinearProgress,
+  Fab,
+} from '@mui/material';
+import {
+  Add,
+  Edit,
+  Delete,
+  Settings,
+  Logout,
+  Person,
+  WaterDrop,
+  MoreVert,
+  Search,
+  Refresh,
+  TrendingUp,
+  Opacity,
+  Speed,
+  Notifications,
+  FilterList,
+  GetApp,
+  Assessment,
+  Warning,
+  CheckCircle,
+  TrendingDown,
+  WaterDropOutlined,
+  ShowChart,
+} from '@mui/icons-material';
+import { useNavigate } from 'react-router-dom';
+import { authApi, reservoirApi } from '../services/api';
+import type { Reservoir } from '../types';
+import type { User } from '../services/api';
+import { FormDialog, type FormField } from '../components/shared/FormDialog';
+import { ConfirmDialog } from '../components/shared/ConfirmDialog';
+import { StatCard } from '../components/shared/StatCard';
+import { GRADIENTS, STATUS_COLORS } from '../constants/colors';
+import { formatVolume, formatPercentage, getStatusColor, getStatusLabel } from '../utils/formatters';
+
+export const MainDashboard: React.FC = () => {
+  const navigate = useNavigate();
+  const [user, setUser] = useState<User | null>(null);
+  const [reservoirs, setReservoirs] = useState<Reservoir[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
+  const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const [editDialogOpen, setEditDialogOpen] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [selectedReservoir, setSelectedReservoir] = useState<Reservoir | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filterStatus, setFilterStatus] = useState<'all' | 'normal' | 'warning' | 'critical'>('all');
+  const [formData, setFormData] = useState({
+    nom: '',
+    capacite_max: 10000,
+    niveau_actuel: 5000,
+    seuil_min: 1000,
+    seuil_max: 9000,
+  });
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    loadUser();
+    loadReservoirs();
+  }, []);
+
+  const loadUser = async () => {
+    try {
+      const userData = await authApi.getCurrentUser();
+      setUser(userData);
+    } catch (error) {
+      console.error('Erreur lors du chargement de l\'utilisateur:', error);
+    }
+  };
+
+  const loadReservoirs = async () => {
+    try {
+      setLoading(true);
+      const data = await reservoirApi.getAll();
+      setReservoirs(data);
+    } catch (error: any) {
+      console.error('Erreur lors du chargement des réservoirs:', error);
+      setError('Erreur lors du chargement des réservoirs');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleLogout = () => {
+    authApi.logout();
+    navigate('/login');
+  };
+
+  const handleCreateReservoir = async () => {
+    try {
+      setError(null);
+      setIsSubmitting(true);
+      if (!formData.nom || formData.nom.trim() === '') {
+        setError('Le nom du réservoir est requis');
+        return;
+      }
+      if (formData.capacite_max <= 0) {
+        setError('La capacité maximale doit être supérieure à 0');
+        return;
+      }
+      if (formData.niveau_actuel < 0 || formData.niveau_actuel > formData.capacite_max) {
+        setError('Le niveau actuel doit être entre 0 et la capacité maximale');
+        return;
+      }
+      if (formData.seuil_min >= formData.seuil_max) {
+        setError('Le seuil minimum doit être inférieur au seuil maximum');
+        return;
+      }
+      const reservoir = await reservoirApi.create(formData);
+      setReservoirs([...reservoirs, reservoir]);
+      setCreateDialogOpen(false);
+      resetForm();
+      setError(null);
+    } catch (error: any) {
+      console.error('Erreur création réservoir:', error);
+      const errorMessage = error.response?.data?.detail || error.message || 'Erreur lors de la création du réservoir';
+      setError(errorMessage);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleEditReservoir = async () => {
+    if (!selectedReservoir?.id) return;
+    try {
+      setError(null);
+      setIsSubmitting(true);
+      const updated = await reservoirApi.update(selectedReservoir.id, {
+        ...selectedReservoir,
+        ...formData,
+      });
+      setReservoirs(reservoirs.map(r => r.id === updated.id ? updated : r));
+      setEditDialogOpen(false);
+      setSelectedReservoir(null);
+      resetForm();
+    } catch (error: any) {
+      setError(error.response?.data?.detail || 'Erreur lors de la mise à jour');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDeleteReservoir = async () => {
+    if (!selectedReservoir?.id) return;
+    try {
+      setError(null);
+      setIsSubmitting(true);
+      await reservoirApi.delete(selectedReservoir.id);
+      setReservoirs(reservoirs.filter(r => r.id !== selectedReservoir.id));
+      setDeleteDialogOpen(false);
+      setSelectedReservoir(null);
+    } catch (error: any) {
+      console.error('Erreur suppression réservoir:', error);
+      const errorMessage = error.response?.data?.detail || error.message || 'Erreur lors de la suppression du réservoir';
+      setError(errorMessage);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const resetForm = () => {
+    setFormData({
+      nom: '',
+      capacite_max: 10000,
+      niveau_actuel: 5000,
+      seuil_min: 1000,
+      seuil_max: 9000,
+    });
+  };
+
+  const openEditDialog = (reservoir: Reservoir) => {
+    setSelectedReservoir(reservoir);
+    setFormData({
+      nom: reservoir.nom || '',
+      capacite_max: reservoir.capacite_max,
+      niveau_actuel: reservoir.niveau_actuel,
+      seuil_min: reservoir.seuil_min,
+      seuil_max: reservoir.seuil_max,
+    });
+    setEditDialogOpen(true);
+  };
+
+  const getReservoirStatus = (reservoir: Reservoir) => {
+    const pourcentage = (reservoir.niveau_actuel / reservoir.capacite_max) * 100;
+    const seuilMinPct = (reservoir.seuil_min / reservoir.capacite_max) * 100;
+    const seuilMaxPct = (reservoir.seuil_max / reservoir.capacite_max) * 100;
+    return {
+      color: getStatusColor(pourcentage, seuilMinPct, seuilMaxPct),
+      label: getStatusLabel(pourcentage, seuilMinPct, seuilMaxPct),
+      percentage: pourcentage,
+    };
+  };
+
+  const filteredReservoirs = reservoirs.filter(r => {
+    const matchesSearch = r.nom?.toLowerCase().includes(searchTerm.toLowerCase());
+    if (filterStatus === 'all') return matchesSearch;
+    const status = getReservoirStatus(r);
+    if (filterStatus === 'critical') return matchesSearch && status.color === 'error';
+    if (filterStatus === 'warning') return matchesSearch && status.color === 'warning';
+    if (filterStatus === 'normal') return matchesSearch && status.color === 'success';
+    return matchesSearch;
+  });
+
+  const getFormFields = (): FormField[] => [
+    { name: 'nom', label: 'Nom du réservoir', type: 'text', value: formData.nom, required: true },
+    { name: 'capacite_max', label: 'Capacité maximale (L)', type: 'number', value: formData.capacite_max, required: true },
+    { name: 'niveau_actuel', label: 'Niveau actuel (L)', type: 'number', value: formData.niveau_actuel, required: true },
+    { name: 'seuil_min', label: 'Seuil minimum (L)', type: 'number', value: formData.seuil_min, required: true },
+    { name: 'seuil_max', label: 'Seuil maximum (L)', type: 'number', value: formData.seuil_max, required: true },
+  ];
+
+  const handleFormChange = (name: string, value: string | number) => {
+    setFormData(prev => ({ ...prev, [name]: value }));
+  };
+
+  const totalCapacity = reservoirs.reduce((sum, r) => sum + r.capacite_max, 0);
+  const totalCurrent = reservoirs.reduce((sum, r) => sum + r.niveau_actuel, 0);
+  const avgUtilization = totalCapacity > 0 ? (totalCurrent / totalCapacity) * 100 : 0;
+  const criticalCount = reservoirs.filter(r => getReservoirStatus(r).color === 'error').length;
+  const warningCount = reservoirs.filter(r => getReservoirStatus(r).color === 'warning').length;
+
+  if (loading && reservoirs.length === 0) {
+    return (
+      <Box
+        sx={{
+          minHeight: '100vh',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: GRADIENTS.primary,
+        }}
+      >
+        <Box sx={{ textAlign: 'center' }}>
+          <CircularProgress size={60} sx={{ color: 'white', mb: 2 }} />
+          <Typography variant="h6" sx={{ color: 'white' }}>
+            Chargement du tableau de bord...
+          </Typography>
+        </Box>
+      </Box>
+    );
+  }
+
+  return (
+    <Box sx={{ minHeight: '100vh', bgcolor: '#f8fafc' }}>
+      {/* Premium Header with Glassmorphism */}
+      <Paper
+        elevation={0}
+        sx={{
+          background: 'linear-gradient(135deg, rgba(102, 126, 234, 0.95) 0%, rgba(118, 75, 162, 0.95) 100%)',
+          backdropFilter: 'blur(20px)',
+          borderBottom: 'none',
+          position: 'sticky',
+          top: 0,
+          zIndex: 1100,
+          boxShadow: '0 8px 32px rgba(0,0,0,0.1)',
+        }}
+      >
+        <Container maxWidth="xl">
+          <Box
+            sx={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              py: 2.5,
+            }}
+          >
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+              <Box
+                sx={{
+                  width: 56,
+                  height: 56,
+                  borderRadius: 3,
+                  background: 'rgba(255, 255, 255, 0.2)',
+                  backdropFilter: 'blur(10px)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  border: '2px solid rgba(255, 255, 255, 0.3)',
+                }}
+              >
+                <WaterDrop sx={{ fontSize: 32, color: 'white' }} />
+              </Box>
+              <Box>
+                <Typography variant="h5" fontWeight={800} sx={{ color: 'white' }}>
+                  AquaManager Pro
+                </Typography>
+                <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.9)' }}>
+                  Tableau de bord professionnel
+                </Typography>
+              </Box>
+            </Box>
+
+            <Stack direction="row" spacing={2} alignItems="center">
+              <Badge badgeContent={criticalCount + warningCount} color="error">
+                <IconButton sx={{ color: 'white' }}>
+                  <Notifications />
+                </IconButton>
+              </Badge>
+              <Tooltip title="Actualiser">
+                <IconButton onClick={loadReservoirs} sx={{ color: 'white' }}>
+                  <Refresh />
+                </IconButton>
+              </Tooltip>
+              <Divider orientation="vertical" flexItem sx={{ bgcolor: 'rgba(255,255,255,0.2)' }} />
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                <Avatar
+                  sx={{
+                    bgcolor: 'rgba(255,255,255,0.3)',
+                    width: 44,
+                    height: 44,
+                    border: '2px solid rgba(255,255,255,0.5)',
+                    fontWeight: 700,
+                  }}
+                >
+                  {user?.first_name?.[0] || 'U'}
+                </Avatar>
+                <Box>
+                  <Typography variant="body2" fontWeight={700} sx={{ color: 'white' }}>
+                    {user?.first_name} {user?.last_name}
+                  </Typography>
+                  <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.8)' }}>
+                    {user?.email}
+                  </Typography>
+                </Box>
+                <IconButton onClick={(e) => setAnchorEl(e.currentTarget)} sx={{ color: 'white' }}>
+                  <MoreVert />
+                </IconButton>
+              </Box>
+            </Stack>
+          </Box>
+        </Container>
+      </Paper>
+
+      <Menu
+        anchorEl={anchorEl}
+        open={Boolean(anchorEl)}
+        onClose={() => setAnchorEl(null)}
+        PaperProps={{
+          sx: {
+            borderRadius: 2,
+            mt: 1,
+            minWidth: 200,
+          },
+        }}
+      >
+        <MenuItem onClick={() => { setAnchorEl(null); navigate('/dashboard/profile'); }}>
+          <Person sx={{ mr: 2 }} /> Profil
+        </MenuItem>
+        <MenuItem onClick={() => { setAnchorEl(null); navigate('/dashboard/settings'); }}>
+          <Settings sx={{ mr: 2 }} /> Paramètres
+        </MenuItem>
+        <Divider />
+        <MenuItem onClick={handleLogout} sx={{ color: 'error.main' }}>
+          <Logout sx={{ mr: 2 }} /> Déconnexion
+        </MenuItem>
+      </Menu>
+
+      <Container maxWidth="xl" sx={{ py: 4 }}>
+        {/* Premium Stats Overview */}
+        <Grid container spacing={3} sx={{ mb: 4 }}>
+          <Grid item xs={12} sm={6} lg={3}>
+            <StatCard
+              icon={<WaterDropOutlined sx={{ fontSize: 36 }} />}
+              title="Réservoirs"
+              value={reservoirs.length}
+              gradient={GRADIENTS.primary}
+              subtitle={`${criticalCount} critiques, ${warningCount} alertes`}
+            />
+          </Grid>
+          <Grid item xs={12} sm={6} lg={3}>
+            <StatCard
+              icon={<Opacity sx={{ fontSize: 36 }} />}
+              title="Capacité totale"
+              value={formatVolume(totalCapacity)}
+              gradient={GRADIENTS.success}
+              subtitle="Volume maximum disponible"
+            />
+          </Grid>
+          <Grid item xs={12} sm={6} lg={3}>
+            <StatCard
+              icon={<TrendingUp sx={{ fontSize: 36 }} />}
+              title="Volume actuel"
+              value={formatVolume(totalCurrent)}
+              gradient={GRADIENTS.info}
+              subtitle={`${formatPercentage(avgUtilization)} de la capacité`}
+            />
+          </Grid>
+          <Grid item xs={12} sm={6} lg={3}>
+            <StatCard
+              icon={<ShowChart sx={{ fontSize: 36 }} />}
+              title="Utilisation moyenne"
+              value={formatPercentage(avgUtilization)}
+              gradient={avgUtilization > 80 ? GRADIENTS.warning : GRADIENTS.ocean}
+              subtitle="Taux d'occupation global"
+            />
+          </Grid>
+        </Grid>
+
+        {/* Advanced Filters & Actions */}
+        <Paper
+          elevation={0}
+          sx={{
+            p: 3,
+            mb: 3,
+            borderRadius: 3,
+            background: 'white',
+            border: '1px solid rgba(0,0,0,0.05)',
+          }}
+        >
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flex: 1 }}>
+              <TextField
+                size="small"
+                placeholder="Rechercher un réservoir..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                InputProps={{
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <Search sx={{ color: 'text.secondary' }} />
+                    </InputAdornment>
+                  ),
+                }}
+                sx={{
+                  minWidth: 300,
+                  '& .MuiOutlinedInput-root': {
+                    borderRadius: 2,
+                  },
+                }}
+              />
+              <Stack direction="row" spacing={1}>
+                <Chip
+                  label="Tous"
+                  onClick={() => setFilterStatus('all')}
+                  color={filterStatus === 'all' ? 'primary' : 'default'}
+                  variant={filterStatus === 'all' ? 'filled' : 'outlined'}
+                />
+                <Chip
+                  label="Normal"
+                  icon={<CheckCircle />}
+                  onClick={() => setFilterStatus('normal')}
+                  color={filterStatus === 'normal' ? 'success' : 'default'}
+                  variant={filterStatus === 'normal' ? 'filled' : 'outlined'}
+                />
+                <Chip
+                  label="Alertes"
+                  icon={<Warning />}
+                  onClick={() => setFilterStatus('warning')}
+                  color={filterStatus === 'warning' ? 'warning' : 'default'}
+                  variant={filterStatus === 'warning' ? 'filled' : 'outlined'}
+                />
+                <Chip
+                  label="Critiques"
+                  icon={<Warning />}
+                  onClick={() => setFilterStatus('critical')}
+                  color={filterStatus === 'critical' ? 'error' : 'default'}
+                  variant={filterStatus === 'critical' ? 'filled' : 'outlined'}
+                />
+              </Stack>
+            </Box>
+            <Stack direction="row" spacing={1}>
+              <Button
+                variant="outlined"
+                startIcon={<GetApp />}
+                sx={{ borderRadius: 2 }}
+              >
+                Exporter
+              </Button>
+              <Button
+                variant="contained"
+                startIcon={<Add />}
+                onClick={() => setCreateDialogOpen(true)}
+                sx={{
+                  px: 3,
+                  borderRadius: 2,
+                  background: GRADIENTS.primary,
+                  boxShadow: '0 4px 12px rgba(102, 126, 234, 0.3)',
+                  '&:hover': {
+                    boxShadow: '0 6px 16px rgba(102, 126, 234, 0.4)',
+                  },
+                }}
+              >
+                Nouveau Réservoir
+              </Button>
+            </Stack>
+          </Box>
+        </Paper>
+
+        {error && (
+          <Alert severity="error" sx={{ mb: 3, borderRadius: 2 }} onClose={() => setError(null)}>
+            {error}
+          </Alert>
+        )}
+
+        {/* Premium Reservoir Grid */}
+        {filteredReservoirs.length === 0 ? (
+          <Card
+            elevation={0}
+            sx={{
+              textAlign: 'center',
+              p: 8,
+              borderRadius: 4,
+              background: 'white',
+              border: '2px dashed rgba(0,0,0,0.1)',
+            }}
+          >
+            <WaterDrop sx={{ fontSize: 100, color: 'text.secondary', mb: 3, opacity: 0.3 }} />
+            <Typography variant="h4" fontWeight={700} gutterBottom>
+              {searchTerm || filterStatus !== 'all' ? 'Aucun résultat' : 'Aucun réservoir'}
+            </Typography>
+            <Typography variant="body1" color="text.secondary" sx={{ mb: 4 }}>
+              {searchTerm || filterStatus !== 'all'
+                ? 'Essayez de modifier vos filtres de recherche'
+                : 'Créez votre premier réservoir pour commencer'}
+            </Typography>
+            {!searchTerm && filterStatus === 'all' && (
+              <Button
+                variant="contained"
+                size="large"
+                startIcon={<Add />}
+                onClick={() => setCreateDialogOpen(true)}
+                sx={{
+                  px: 4,
+                  py: 1.5,
+                  borderRadius: 2,
+                  background: GRADIENTS.primary,
+                }}
+              >
+                Créer un réservoir
+              </Button>
+            )}
+          </Card>
+        ) : (
+          <Grid container spacing={3}>
+            {filteredReservoirs.map((reservoir, index) => {
+              const status = getReservoirStatus(reservoir);
+              return (
+                <Grid item xs={12} sm={6} lg={4} key={reservoir.id}>
+                  <Zoom in timeout={300 + index * 100}>
+                    <Card
+                      elevation={0}
+                      sx={{
+                        height: '100%',
+                        borderRadius: 4,
+                        border: '2px solid',
+                        borderColor: status.color === 'error' ? STATUS_COLORS.error.main + '40' :
+                          status.color === 'warning' ? STATUS_COLORS.warning.main + '40' :
+                            'rgba(0,0,0,0.05)',
+                        transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+                        cursor: 'pointer',
+                        position: 'relative',
+                        overflow: 'visible',
+                        '&:hover': {
+                          transform: 'translateY(-8px) scale(1.02)',
+                          boxShadow: '0 20px 40px rgba(0,0,0,0.15)',
+                          borderColor: 'primary.main',
+                        },
+                      }}
+                      onClick={() => navigate(`/dashboard/reservoir/${reservoir.id}`)}
+                    >
+                      {/* Status Badge */}
+                      {status.color !== 'success' && (
+                        <Chip
+                          label={status.label}
+                          color={status.color}
+                          size="small"
+                          sx={{
+                            position: 'absolute',
+                            top: 16,
+                            right: 16,
+                            fontWeight: 700,
+                            zIndex: 1,
+                          }}
+                        />
+                      )}
+
+                      <CardContent sx={{ p: 3 }}>
+                        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', mb: 3 }}>
+                          <Box sx={{ flex: 1 }}>
+                            <Typography variant="h5" fontWeight={800} gutterBottom>
+                              {reservoir.nom || 'Réservoir'}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary">
+                              ID: {reservoir.id?.substring(0, 8)}
+                            </Typography>
+                          </Box>
+                          <Stack direction="row" spacing={0.5}>
+                            <IconButton
+                              size="small"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openEditDialog(reservoir);
+                              }}
+                              sx={{
+                                bgcolor: 'rgba(0,0,0,0.04)',
+                                '&:hover': { bgcolor: 'primary.main', color: 'white' },
+                              }}
+                            >
+                              <Edit fontSize="small" />
+                            </IconButton>
+                            <IconButton
+                              size="small"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedReservoir(reservoir);
+                                setDeleteDialogOpen(true);
+                              }}
+                              sx={{
+                                bgcolor: 'rgba(0,0,0,0.04)',
+                                '&:hover': { bgcolor: 'error.main', color: 'white' },
+                              }}
+                            >
+                              <Delete fontSize="small" />
+                            </IconButton>
+                          </Stack>
+                        </Box>
+
+                        <Grid container spacing={2} sx={{ mb: 3 }}>
+                          <Grid item xs={6}>
+                            <Typography variant="caption" color="text.secondary" display="block">
+                              Capacité
+                            </Typography>
+                            <Typography variant="h6" fontWeight={700}>
+                              {formatVolume(reservoir.capacite_max, 0)}
+                            </Typography>
+                          </Grid>
+                          <Grid item xs={6}>
+                            <Typography variant="caption" color="text.secondary" display="block">
+                              Niveau actuel
+                            </Typography>
+                            <Typography variant="h6" fontWeight={700}>
+                              {formatVolume(reservoir.niveau_actuel, 0)}
+                            </Typography>
+                          </Grid>
+                        </Grid>
+
+                        {/* Premium Progress Bar */}
+                        <Box sx={{ mb: 2 }}>
+                          <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
+                            <Typography variant="caption" fontWeight={600} color="text.secondary">
+                              Remplissage
+                            </Typography>
+                            <Typography variant="caption" fontWeight={700} color={`${status.color}.main`}>
+                              {formatPercentage(status.percentage)}
+                            </Typography>
+                          </Box>
+                          <LinearProgress
+                            variant="determinate"
+                            value={status.percentage}
+                            sx={{
+                              height: 10,
+                              borderRadius: 5,
+                              bgcolor: 'rgba(0,0,0,0.05)',
+                              '& .MuiLinearProgress-bar': {
+                                borderRadius: 5,
+                                background: status.color === 'error' ? GRADIENTS.error :
+                                  status.color === 'warning' ? GRADIENTS.warning :
+                                    GRADIENTS.success,
+                              },
+                            }}
+                          />
+                        </Box>
+
+                        <Button
+                          fullWidth
+                          variant="outlined"
+                          endIcon={<Assessment />}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            navigate(`/dashboard/reservoir/${reservoir.id}`);
+                          }}
+                          sx={{
+                            borderRadius: 2,
+                            borderWidth: 2,
+                            fontWeight: 600,
+                            '&:hover': {
+                              borderWidth: 2,
+                              background: 'rgba(102, 126, 234, 0.05)',
+                            },
+                          }}
+                        >
+                          Ouvrir le dashboard
+                        </Button>
+                      </CardContent>
+                    </Card>
+                  </Zoom>
+                </Grid>
+              );
+            })}
+          </Grid>
+        )}
+      </Container>
+
+      {/* Floating Action Button */}
+      <Fab
+        color="primary"
+        sx={{
+          position: 'fixed',
+          bottom: 32,
+          right: 32,
+          background: GRADIENTS.primary,
+          width: 64,
+          height: 64,
+          boxShadow: '0 8px 24px rgba(102, 126, 234, 0.4)',
+          '&:hover': {
+            background: GRADIENTS.primary,
+            transform: 'scale(1.1)',
+            boxShadow: '0 12px 32px rgba(102, 126, 234, 0.5)',
+          },
+        }}
+        onClick={() => setCreateDialogOpen(true)}
+      >
+        <Add sx={{ fontSize: 32 }} />
+      </Fab>
+
+      {/* Dialogs */}
+      <FormDialog
+        open={createDialogOpen}
+        onClose={() => {
+          setCreateDialogOpen(false);
+          resetForm();
+          setError(null);
+        }}
+        onSubmit={handleCreateReservoir}
+        title="Créer un nouveau réservoir"
+        fields={getFormFields()}
+        onChange={handleFormChange}
+        submitLabel="Créer"
+        loading={isSubmitting}
+        error={error}
+      />
+
+      <FormDialog
+        open={editDialogOpen}
+        onClose={() => {
+          setEditDialogOpen(false);
+          setSelectedReservoir(null);
+          resetForm();
+          setError(null);
+        }}
+        onSubmit={handleEditReservoir}
+        title="Modifier le réservoir"
+        fields={getFormFields()}
+        onChange={handleFormChange}
+        submitLabel="Enregistrer"
+        loading={isSubmitting}
+        error={error}
+      />
+
+      <ConfirmDialog
+        open={deleteDialogOpen}
+        onClose={() => {
+          setDeleteDialogOpen(false);
+          setSelectedReservoir(null);
+        }}
+        onConfirm={handleDeleteReservoir}
+        title="Supprimer le réservoir ?"
+        message={`Êtes-vous sûr de vouloir supprimer "${selectedReservoir?.nom}" ? Cette action est irréversible.`}
+        confirmLabel="Supprimer"
+        confirmColor="error"
+        loading={isSubmitting}
+      />
+    </Box>
+  );
+};
