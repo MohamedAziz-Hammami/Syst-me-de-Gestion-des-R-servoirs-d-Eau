@@ -30,7 +30,7 @@ const char* password = "";
 
 // MQTT Broker (HiveMQ Public Broker)
 const char* mqtt_server = "broker.hivemq.com";
-const int mqtt_port = 1883;
+const int mqtt_port = ;
 const char* mqtt_user = "";
 const char* mqtt_password = "";
 
