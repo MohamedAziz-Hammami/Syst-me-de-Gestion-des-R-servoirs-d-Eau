@@ -25,8 +25,8 @@
 
 // ========== CONFIGURATION ==========
 // WiFi credentials
-const char* ssid = "Administration";
-const char* password = "administration";
+const char* ssid = "";
+const char* password = "";
 
 // MQTT Broker (HiveMQ Public Broker)
 const char* mqtt_server = "broker.hivemq.com";
@@ -35,7 +35,7 @@ const char* mqtt_user = "";
 const char* mqtt_password = "";
 
 // Reservoir ID (IMPORTANT: Change this for each ESP32)
-const char* RESERVOIR_ID = "69726fff3c1a02d8d9ea8d68";
+const char* RESERVOIR_ID = "";
 
 // ========== PIN DEFINITIONS ==========
 #define DHT_PIN 4
